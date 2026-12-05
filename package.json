@@ -3,7 +3,7 @@
   "version": "1.0.0",
   "description": "Floor Management System",
   "scripts": {
-    "install:all": "cd server && npm install && cd ../client && npm install",
+    "install:all": "cd server && npm install --omit=dev && cd ../client && npm install --include=dev",
     "build": "cd client && npm run build",
     "start": "cd server && node src/server.js",
     "server": "cd server && node src/server.js",

@@ -6,7 +6,8 @@ const fs = require('fs');
 let db;
 
 function initDatabase() {
-    const dbPath = path.join(__dirname, '../database.sqlite');
+    const dbPath = process.env.DB_PATH || path.join(__dirname, '../database.sqlite');
+    fs.mkdirSync(path.dirname(dbPath), { recursive: true });
     db = new Database(dbPath);
 
     // Enable WAL mode and normal synchronous for high-concurrency real-time WebSocket traffic
