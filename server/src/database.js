@@ -28,7 +28,7 @@ function initDatabase() {
             id TEXT PRIMARY KEY,
             name TEXT NOT NULL,
             type TEXT NOT NULL,
-            pin TEXT DEFAULT '',
+            pin INTEGER DEFAULT NULL,
             controller_id TEXT DEFAULT '',
             state TEXT NOT NULL DEFAULT '{}',
             disabled INTEGER DEFAULT 0,
@@ -101,7 +101,7 @@ function initDatabase() {
 
     // Migration for existing database: add pin column if missing
     try {
-        db.exec("ALTER TABLE devices ADD COLUMN pin TEXT DEFAULT ''");
+        db.exec("ALTER TABLE devices ADD COLUMN pin INTEGER DEFAULT NULL");
     } catch (e) {
         // column already exists
     }
@@ -139,6 +139,61 @@ function initDatabase() {
         db.exec("ALTER TABLE devices ADD COLUMN pending_sync TEXT DEFAULT NULL");
     } catch (e) {
         // column already exists
+    }
+
+    // Migration: convert legacy devices.pin TEXT ("GPIO 4", "") to INTEGER
+    try {
+        const cols = db.prepare("PRAGMA table_info(devices)").all();
+        const pinCol = cols.find(c => c.name === 'pin');
+        const hasTextPinRow = db.prepare("SELECT 1 FROM devices WHERE typeof(pin) = 'text' LIMIT 1").get();
+        if ((pinCol && String(pinCol.type).toUpperCase() !== 'INTEGER') || hasTextPinRow) {
+            const parseLegacyPin = (val) => {
+                if (val === null || val === undefined || val === '') return null;
+                if (typeof val === 'number') return Number.isInteger(val) ? val : null;
+                const m = String(val).replace(/gpio/gi, '').match(/\d+/);
+                return m ? parseInt(m[0], 10) : null;
+            };
+            const existingRows = db.prepare("SELECT id, name, type, pin, controller_id, state, disabled, pending_sync, updated_at FROM devices").all();
+            const migrateDevices = db.transaction(() => {
+                db.exec(`
+                    CREATE TABLE devices_new (
+                        id TEXT PRIMARY KEY,
+                        name TEXT NOT NULL,
+                        type TEXT NOT NULL,
+                        pin INTEGER DEFAULT NULL,
+                        controller_id TEXT DEFAULT '',
+                        state TEXT NOT NULL DEFAULT '{}',
+                        disabled INTEGER DEFAULT 0,
+                        pending_sync TEXT DEFAULT NULL,
+                        updated_at DATETIME DEFAULT CURRENT_TIMESTAMP
+                    );
+                `);
+                const insertNew = db.prepare(`
+                    INSERT INTO devices_new (id, name, type, pin, controller_id, state, disabled, pending_sync, updated_at)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                `);
+                for (const row of existingRows) {
+                    insertNew.run(
+                        row.id,
+                        row.name,
+                        row.type,
+                        parseLegacyPin(row.pin),
+                        row.controller_id || '',
+                        row.state || '{}',
+                        row.disabled ? 1 : 0,
+                        row.pending_sync || null,
+                        row.updated_at || null
+                    );
+                }
+                db.exec("DROP TABLE devices;");
+                db.exec("ALTER TABLE devices_new RENAME TO devices;");
+                db.exec("CREATE INDEX IF NOT EXISTS idx_devices_controller_id ON devices(controller_id);");
+            });
+            migrateDevices();
+            console.log('Migrated devices.pin column to INTEGER');
+        }
+    } catch (e) {
+        console.error('Error migrating devices.pin to INTEGER:', e);
     }
 
     // Seed default controllers if none exist
@@ -211,14 +266,14 @@ function initDatabase() {
     // Seed default devices if missing
     try {
         const defaultDevices = [
-            { id: 'light-1', name: 'Light 1', type: 'light', pin: 'GPIO 4', state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'light-2', name: 'Light 2', type: 'light', pin: 'GPIO 5', state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'light-3', name: 'Light 3', type: 'light', pin: 'GPIO 18', state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'party-light', name: 'Party Light', type: 'party-light', pin: 'GPIO 2', state: '{"on":false,"brightness":100,"color":"#ff00ff","mode":"static"}', controller: 'esp32-1' },
-            { id: 'boom-gate', name: 'Boom Gate', type: 'boom-gate', pin: 'GPIO 27', state: '{"status":"closed"}', controller: 'esp32-1' },
-            { id: 'relay-14', name: 'Aux Relay 14', type: 'light', pin: 'GPIO 14', state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'relay-ldr', name: 'LDR Night Relay', type: 'light', pin: 'GPIO 23', state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'relay-sound', name: 'Sound Sensor Relay', type: 'light', pin: 'GPIO 15', state: '{"on":false}', controller: 'esp32-1' }
+            { id: 'light-1', name: 'Light 1', type: 'light', pin: 4, state: '{"on":false}', controller: 'esp32-1' },
+            { id: 'light-2', name: 'Light 2', type: 'light', pin: 5, state: '{"on":false}', controller: 'esp32-1' },
+            { id: 'light-3', name: 'Light 3', type: 'light', pin: 18, state: '{"on":false}', controller: 'esp32-1' },
+            { id: 'party-light', name: 'Party Light', type: 'party-light', pin: 2, state: '{"on":false,"brightness":100,"color":"#ff00ff","mode":"static"}', controller: 'esp32-1' },
+            { id: 'boom-gate', name: 'Boom Gate', type: 'boom-gate', pin: 27, state: '{"status":"closed"}', controller: 'esp32-1' },
+            { id: 'relay-14', name: 'Aux Relay 14', type: 'light', pin: 14, state: '{"on":false}', controller: 'esp32-1' },
+            { id: 'relay-ldr', name: 'LDR Night Relay', type: 'light', pin: 23, state: '{"on":false}', controller: 'esp32-1' },
+            { id: 'relay-sound', name: 'Sound Sensor Relay', type: 'light', pin: 15, state: '{"on":false}', controller: 'esp32-1' }
         ];
 
         const insertDevStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, type, pin, state, controller_id) VALUES (?, ?, ?, ?, ?, ?)');
@@ -229,7 +284,7 @@ function initDatabase() {
             if (!exists) {
                 insertDevStmt.run(d.id, d.name, d.type, d.pin, d.state, d.controller);
             } else {
-                if (!exists.controller_id || !exists.pin) {
+                if (!exists.controller_id || exists.pin === null || exists.pin === undefined || exists.pin === '') {
                     updatePinStmt.run(d.pin, d.controller, d.id);
                 }
             }

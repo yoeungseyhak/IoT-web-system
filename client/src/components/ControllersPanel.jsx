@@ -253,7 +253,7 @@ export default function ControllersPanel() {
                                     Disabled
                                   </span>
                                 )}
-                                {dev.pin && (
+                                {dev.pin !== null && dev.pin !== undefined && dev.pin !== '' && (
                                   <span className="text-[10px] font-mono text-cyan-400 bg-cyan-950/40 px-1 py-0.2 rounded border border-cyan-800/40">
                                     {dev.pin}
                                   </span>

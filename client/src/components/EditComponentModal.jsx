@@ -9,7 +9,7 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
   const { controllers = [] } = useContext(WebSocketContext) || {};
   const { devices, slots } = useHardwareInventory(isOpen);
   const [name, setName] = useState(device.name || '');
-  const [pin, setPin] = useState((device.pin || '').replace(/GPIO\s*/gi, ''));
+  const [pin, setPin] = useState(String(device.pin ?? '').replace(/GPIO\s*/gi, ''));
   const [controllerId, setControllerId] = useState(device.controller_id || '');
   const [disabled, setDisabled] = useState(Boolean(device.disabled));
   const [loading, setLoading] = useState(false);
@@ -18,7 +18,7 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
   useEffect(() => {
     if (isOpen && device) {
       setName(device.name || '');
-      setPin((device.pin || '').replace(/GPIO\s*/gi, ''));
+      setPin(String(device.pin ?? '').replace(/GPIO\s*/gi, ''));
       setControllerId(device.controller_id || '');
       setDisabled(Boolean(device.disabled));
       setShowDeleteConfirm(false);

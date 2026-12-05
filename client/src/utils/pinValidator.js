@@ -18,6 +18,10 @@ export function controllersOverlap(ctrlA, ctrlB) {
 }
 
 export function parsePinTokens(pinStr) {
+  if (typeof pinStr === 'number') {
+    if (!Number.isInteger(pinStr)) return { tokens: [], invalid: true };
+    return { tokens: [pinStr], invalid: false };
+  }
   if (typeof pinStr !== 'string') return { tokens: [], invalid: false };
   const trimmed = pinStr.trim();
   if (!trimmed) return { tokens: [], invalid: false };

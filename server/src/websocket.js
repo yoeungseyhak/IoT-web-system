@@ -1,6 +1,7 @@
 const { WebSocketServer } = require("ws");
 const jwt = require("jsonwebtoken");
 const { getDb } = require("./database");
+const { toNumericPin } = require("./utils/pinValidator");
 
 const webClients = new Set();
 // Multiple ESP32 controller connections: Map<controllerId, ControllerSession>
@@ -295,7 +296,7 @@ function broadcastDeviceUpdate(deviceId, state, triggeredBy) {
       .prepare("SELECT pin, type, controller_id FROM devices WHERE id = ?")
       .get(deviceId);
     if (dev) {
-      pin = dev.pin || "";
+      pin = dev.pin !== null && dev.pin !== undefined && dev.pin !== "" ? String(dev.pin) : "";
       deviceType = dev.type || "";
       controllerId = dev.controller_id || "";
     }
@@ -604,7 +605,8 @@ function setupWebSocket(server) {
                 const devType =
                   comp.type ||
                   (comp.id.includes("gate") ? "boom-gate" : "light");
-                const devPin = comp.pin || "";
+                const parsedDevPin = toNumericPin(comp.pin);
+                const devPin = Number.isNaN(parsedDevPin) ? null : parsedDevPin;
                 const devState = JSON.stringify(
                   comp.state ||
                     (devType === "boom-gate"
@@ -665,7 +667,7 @@ function setupWebSocket(server) {
                         "UPDATE devices SET controller_id = ? WHERE id = ?",
                       ).run(controllerId, targetDevId);
                     }
-                    if (!existingDev.pin && devPin) {
+                    if ((existingDev.pin === null || existingDev.pin === undefined || existingDev.pin === "") && devPin !== null) {
                       db.prepare("UPDATE devices SET pin = ? WHERE id = ?").run(
                         devPin,
                         targetDevId,
@@ -992,7 +994,7 @@ function setupWebSocket(server) {
                 const defaultType = normalizedId.includes("gate")
                   ? "boom-gate"
                   : "light";
-                const defaultPin = "";
+                const defaultPin = null;
                 const defaultState = JSON.stringify(data.state || {});
                 db.prepare(
                   "INSERT INTO devices (id, name, type, pin, state, controller_id) VALUES (?, ?, ?, ?, ?, ?)",
@@ -1200,45 +1202,10 @@ function setupWebSocket(server) {
         // Send initial state to web client
         const db = getDb();
         const { getAutomation } = require("./automation");
-        const devices = db
-          .prepare(
-            `
-                    SELECT d.*, c.name as controller_name 
-                    FROM devices d
-                    LEFT JOIN controllers c ON d.controller_id = c.id
-                    ORDER BY d.id
-                `,
-          )
-          .all();
-        const parsed = devices.map((d) => ({
-          ...d,
-          state: JSON.parse(d.state || "{}"),
-          automation: getAutomation(d.id),
-        }));
-
-        const slots = db
-          .prepare(
-            `
-                    SELECT p.*, c.name as controller_name 
-                    FROM parking_slots p
-                    LEFT JOIN controllers c ON p.controller_id = c.id
-                    ORDER BY p.id ASC
-                `,
-          )
-          .all();
-        const parsedSlots = slots.map((s) => ({
-          ...s,
-          occupied: s.occupied === 1,
-        }));
-        const totalSlots = parsedSlots.length;
-        const occupiedCount = parsedSlots.filter((s) => s.occupied).length;
-        const availableSlots = Math.max(0, totalSlots - occupiedCount);
-        const parkingStats = {
-          total: totalSlots,
-          occupied: occupiedCount,
-          available: availableSlots,
-          isFull: totalSlots > 0 && availableSlots === 0,
-        };
+        const { DeviceModel, ParkingSlotModel } = require("./models");
+        const parsed = DeviceModel.findAllWithControllers(db, getAutomation);
+        const parsedSlots = ParkingSlotModel.findAllWithControllers(db);
+        const parkingStats = ParkingSlotModel.computeStats(parsedSlots);
         const emergencyRow = db
           .prepare(
             "SELECT value FROM system_settings WHERE key = 'emergency_mode'",

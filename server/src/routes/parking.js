@@ -3,33 +3,18 @@ const { getDb } = require('../database');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
 const { broadcastToAll } = require('../websocket');
 const { validateHardwarePin, findPinConflict } = require('../utils/pinValidator');
+const { ParkingSlotModel, LogModel } = require('../models');
 
 const router = express.Router();
 router.use(authenticateToken);
 
-function computeStats(slots) {
-  const total = slots.length;
-  const occupied = slots.filter(s => s.occupied === 1 || s.occupied === true).length;
-  const available = Math.max(0, total - occupied);
-  return {
-    total,
-    occupied,
-    available,
-    isFull: total > 0 && available === 0
-  };
-}
+const computeStats = ParkingSlotModel.computeStats;
 
 // GET /api/parking/slots - Get all slots with live stats
 router.get('/slots', (req, res) => {
   try {
     const db = getDb();
-    const slots = db.prepare(`
-      SELECT p.*, c.name as controller_name 
-      FROM parking_slots p 
-      LEFT JOIN controllers c ON p.controller_id = c.id 
-      ORDER BY p.id ASC
-    `).all();
-    const parsedSlots = slots.map(s => ({ ...s, occupied: s.occupied === 1 }));
+    const parsedSlots = ParkingSlotModel.findAllWithControllers(db);
     const stats = computeStats(parsedSlots);
     res.json({ slots: parsedSlots, stats });
   } catch (err) {
@@ -68,17 +53,15 @@ router.post('/slots', requireAdmin, (req, res) => {
       VALUES (?, ?, ?, ?, ?, 0)
     `).run(generatedId, name.trim(), pinVal, sensor_type || 'ultrasonic', controllerVal);
 
-    const newSlot = db.prepare(`
-      SELECT p.*, c.name as controller_name 
-      FROM parking_slots p 
-      LEFT JOIN controllers c ON p.controller_id = c.id 
-      WHERE p.id = ?
-    `).get(generatedId);
-    newSlot.occupied = newSlot.occupied === 1;
+    const newSlot = ParkingSlotModel.findByIdWithController(db, generatedId);
 
     // Log action
-    db.prepare('INSERT INTO logs (user_id, username, action, details) VALUES (?, ?, ?, ?)')
-      .run(req.user.id, req.user.username, 'create-slot', `Admin created parking slot "${name}" (${generatedId}) on controller "${controllerVal || 'all'}"`);
+    LogModel.record(db, {
+      userId: req.user.id,
+      username: req.user.username,
+      action: 'create-slot',
+      details: `Admin created parking slot "${name}" (${generatedId}) on controller "${controllerVal || 'all'}"`
+    });
 
     const allSlots = db.prepare('SELECT * FROM parking_slots').all();
     const stats = computeStats(allSlots);
@@ -131,17 +114,15 @@ router.put('/slots/:id', requireAdmin, (req, res) => {
       WHERE id = ?
     `).run(updatedName, updatedPin, updatedType, updatedController, id);
 
-    const updatedSlot = db.prepare(`
-      SELECT p.*, c.name as controller_name 
-      FROM parking_slots p 
-      LEFT JOIN controllers c ON p.controller_id = c.id 
-      WHERE p.id = ?
-    `).get(id);
-    updatedSlot.occupied = updatedSlot.occupied === 1;
+    const updatedSlot = ParkingSlotModel.findByIdWithController(db, id);
 
     // Log action
-    db.prepare('INSERT INTO logs (user_id, username, action, details) VALUES (?, ?, ?, ?)')
-      .run(req.user.id, req.user.username, 'update-slot', `Admin updated parking slot "${updatedName}" (${id})`);
+    LogModel.record(db, {
+      userId: req.user.id,
+      username: req.user.username,
+      action: 'update-slot',
+      details: `Admin updated parking slot "${updatedName}" (${id})`
+    });
 
     const allSlots = db.prepare('SELECT * FROM parking_slots').all();
     const stats = computeStats(allSlots);

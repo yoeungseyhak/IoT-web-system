@@ -14,9 +14,13 @@ function controllersOverlap(ctrlA, ctrlB) {
   return !a || !b || a === b;
 }
 
-function parsePinTokens(pinStr) {
-  if (typeof pinStr !== 'string') return { tokens: [], invalid: false };
-  const trimmed = pinStr.trim();
+function parsePinTokens(pinVal) {
+  if (typeof pinVal === 'number') {
+    if (!Number.isInteger(pinVal)) return { tokens: [], invalid: true };
+    return { tokens: [pinVal], invalid: false };
+  }
+  if (typeof pinVal !== 'string') return { tokens: [], invalid: false };
+  const trimmed = pinVal.trim();
   if (!trimmed) return { tokens: [], invalid: false };
 
   // Strip optional "GPIO" prefixes and check for unexpected characters outside numbers/separators
@@ -34,6 +38,14 @@ function parsePinTokens(pinStr) {
     tokens: matches.map((n) => parseInt(n, 10)),
     invalid: false
   };
+}
+
+function toNumericPin(pinVal) {
+  if (pinVal === null || pinVal === undefined || pinVal === '') return null;
+  const { tokens, invalid } = parsePinTokens(pinVal);
+  if (invalid || tokens.length > 1) return NaN;
+  if (tokens.length === 0) return null;
+  return tokens[0];
 }
 
 function validateHardwarePin(pinStr, { allowInputOnly = false } = {}) {
@@ -153,6 +165,7 @@ function findPinConflict(db, { pin, controllerId = '', excludeDeviceId = null, e
 
 module.exports = {
   parsePinTokens,
+  toNumericPin,
   normalizeControllerScope,
   controllersOverlap,
   validateHardwarePin,

@@ -9,7 +9,9 @@ const {
   setCycleCount,
   cancelAutomation
 } = require('../automation');
-const { validateHardwarePin, findPinConflict } = require('../utils/pinValidator');
+const { validateHardwarePin, findPinConflict, toNumericPin } = require('../utils/pinValidator');
+const { safeJsonParse, toJsonString } = require('../utils/json');
+const { DeviceModel, LogModel } = require('../models');
 
 const router = express.Router();
 
@@ -75,20 +77,7 @@ function requireDeviceEnabled(req, res, next) {
 router.get('/', (req, res) => {
   try {
     const db = getDb();
-    const devices = db.prepare(`
-      SELECT d.*, c.name as controller_name 
-      FROM devices d 
-      LEFT JOIN controllers c ON d.controller_id = c.id 
-      ORDER BY d.id
-    `).all();
-
-    // Parse state JSON and attach automation info for each device
-    const parsed = devices.map(d => ({
-      ...d,
-      disabled: Boolean(d.disabled),
-      state: JSON.parse(d.state || '{}'),
-      automation: getAutomation(d.id)
-    }));
+    const parsed = DeviceModel.findAllWithControllers(db, getAutomation);
 
     const deviceStatus = (getDeviceStatus || getEsp32Status)();
 
@@ -114,12 +103,12 @@ router.put('/:id', checkCanControl, requireDeviceEnabled, requireDeviceOnline, (
     }
 
     const db = getDb();
-    const device = db.prepare('SELECT * FROM devices WHERE id = ?').get(id);
+    const device = DeviceModel.findById(db, id);
     if (!device) {
       return res.status(404).json({ message: 'Device not found' });
     }
 
-    const existingState = JSON.parse(device.state || '{}');
+    const existingState = safeJsonParse(device.state, {});
     
     // Rolling door interlock check
     if (device.type === 'rolling-door' && state.status) {
@@ -163,8 +152,7 @@ router.put('/:id', checkCanControl, requireDeviceEnabled, requireDeviceOnline, (
     // Merge existing state with new state (partial update)
     const newState = { ...existingState, ...state };
 
-    db.prepare('UPDATE devices SET state = ?, pending_sync = NULL, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .run(JSON.stringify(newState), id);
+    DeviceModel.updateState(db, id, newState, { clearPendingSync: true });
 
     // Rolling door auto transition timer
     if (device.type === 'rolling-door' && (state.status === 'opening' || state.status === 'closing')) {
@@ -175,8 +163,7 @@ router.put('/:id', checkCanControl, requireDeviceEnabled, requireDeviceOnline, (
         try {
           const targetStatus = state.status === 'opening' ? 'opened' : 'closed';
           const finalState = { ...newState, status: targetStatus };
-          db.prepare('UPDATE devices SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-            .run(JSON.stringify(finalState), id);
+          DeviceModel.updateState(db, id, finalState, { clearPendingSync: false });
           broadcastDeviceUpdate(id, finalState, 'system-timer');
         } catch (e) {
           console.error('Rolling door timer error:', e);
@@ -188,8 +175,14 @@ router.put('/:id', checkCanControl, requireDeviceEnabled, requireDeviceOnline, (
 
     // Create log entry
     const stateDesc = Object.entries(state).map(([k, v]) => `${k}: ${v}`).join(', ');
-    db.prepare('INSERT INTO logs (user_id, username, action, device_id, device_name, details) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(req.user.id, req.user.username, 'device-update', id, device.name, stateDesc);
+    LogModel.record(db, {
+      userId: req.user.id,
+      username: req.user.username,
+      action: 'device-update',
+      deviceId: id,
+      deviceName: device.name,
+      details: stateDesc
+    });
 
     // Broadcast to all connected clients via WebSocket
     broadcastDeviceUpdate(id, newState, req.user.username);
@@ -315,21 +308,24 @@ router.post('/', requireAdmin, (req, res) => {
     else if (type === 'boom-gate') defaultState = { status: 'closed' };
     else if (type === 'party-light') defaultState = { on: false, brightness: 100, color: '#ff00ff', mode: 'static' };
 
-    const pinVal = pin ? pin.trim() : '';
+    const numericPin = toNumericPin(pin);
+    if (Number.isNaN(numericPin)) {
+      return res.status(400).json({ message: 'Invalid ESP32 pin. Use a single numeric GPIO pin (0–39).' });
+    }
     const controllerVal = controller_id ? controller_id.trim() : '';
 
     const db = getDb();
-    const pinCheck = validateHardwarePin(pinVal, { allowInputOnly: false });
+    const pinCheck = validateHardwarePin(numericPin, { allowInputOnly: false });
     if (!pinCheck.valid) {
       return res.status(pinCheck.status).json({ message: pinCheck.message });
     }
-    const conflict = findPinConflict(db, { pin: pinVal, controllerId: controllerVal });
+    const conflict = findPinConflict(db, { pin: numericPin, controllerId: controllerVal });
     if (conflict) {
       return res.status(409).json({ message: conflict.message });
     }
 
     db.prepare('INSERT INTO devices (id, name, type, pin, controller_id, state) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(id, name.trim(), type, pinVal, controllerVal, JSON.stringify(defaultState));
+      .run(id, name.trim(), type, numericPin, controllerVal, JSON.stringify(defaultState));
 
     let controllerName = '';
     if (controllerVal) {
@@ -338,13 +334,13 @@ router.post('/', requireAdmin, (req, res) => {
     }
 
     db.prepare('INSERT INTO logs (user_id, username, action, device_id, device_name, details) VALUES (?, ?, ?, ?, ?, ?)')
-      .run(req.user.id, req.user.username, 'create-component', id, name, `Added ${type} with pin "${pinVal}" (controller: ${controllerVal || 'all'})`);
+      .run(req.user.id, req.user.username, 'create-component', id, name, `Added ${type} with pin "${numericPin ?? ''}" (controller: ${controllerVal || 'all'})`);
 
     const newDevice = {
       id,
       name: name.trim(),
       type,
-      pin: pinVal,
+      pin: numericPin,
       controller_id: controllerVal,
       controller_name: controllerName,
       disabled: false,
@@ -380,7 +376,10 @@ router.put('/:id/details', requireAdmin, (req, res) => {
     }
 
     const newName = name !== undefined && name !== null ? name.trim() : device.name;
-    const newPin = pin !== undefined && pin !== null ? pin.trim() : (device.pin || '');
+    const newPin = pin !== undefined ? toNumericPin(pin) : (device.pin ?? null);
+    if (Number.isNaN(newPin)) {
+      return res.status(400).json({ message: 'Invalid ESP32 pin. Use a single numeric GPIO pin (0–39).' });
+    }
     const newController = controller_id !== undefined ? (controller_id || '').trim() : (device.controller_id || '');
     const newDisabled = disabled !== undefined ? (disabled ? 1 : 0) : (device.disabled || 0);
 
@@ -393,8 +392,7 @@ router.put('/:id/details', requireAdmin, (req, res) => {
       return res.status(409).json({ message: conflict.message });
     }
 
-    db.prepare('UPDATE devices SET name = ?, pin = ?, controller_id = ?, disabled = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?')
-      .run(newName, newPin, newController, newDisabled, id);
+    DeviceModel.updateDetails(db, id, { name: newName, pin: newPin, controllerId: newController, disabled: newDisabled });
 
     let controllerName = '';
     if (newController) {
@@ -404,8 +402,8 @@ router.put('/:id/details', requireAdmin, (req, res) => {
 
     const disabledChanged = disabled !== undefined && (Boolean(device.disabled) !== Boolean(newDisabled));
     const logDetail = disabledChanged
-      ? `${newDisabled ? 'Disabled component' : 'Re-enabled component'} (name: "${newName}", pin: "${newPin}")`
-      : `Updated name to "${newName}", pin to "${newPin}", controller to "${newController || 'all'}"`;
+      ? `${newDisabled ? 'Disabled component' : 'Re-enabled component'} (name: "${newName}", pin: "${newPin ?? ''}")`
+      : `Updated name to "${newName}", pin to "${newPin ?? ''}", controller to "${newController || 'all'}"`;
 
     db.prepare('INSERT INTO logs (user_id, username, action, device_id, device_name, details) VALUES (?, ?, ?, ?, ?, ?)')
       .run(req.user.id, req.user.username, 'update-component', id, newName, logDetail);
