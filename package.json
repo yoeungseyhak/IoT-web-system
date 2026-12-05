@@ -2,6 +2,9 @@
   "name": "floor-management",
   "version": "1.0.0",
   "description": "Floor Management System",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "install:all": "cd server && npm install --omit=dev && cd ../client && npm install --include=dev",
     "build": "cd client && npm run build",
