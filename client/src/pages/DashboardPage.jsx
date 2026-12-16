@@ -19,6 +19,7 @@ import {
   Plus,
   WifiOff,
   Car,
+  Cpu,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
