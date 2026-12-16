@@ -2,7 +2,7 @@ import { useState, useEffect, useContext, useCallback } from 'react';
 import { 
   Server, Plus, Cpu, Wifi, WifiOff, 
   Trash2, Edit3, Loader2, Info, ArrowUpRight, Terminal, Clock, ShieldCheck,
-  Zap, Car
+  Zap, Car, Lock
 } from 'lucide-react';
 import { WebSocketContext } from '../App';
 import { getControllers, createController, updateController, deleteController } from '../api';
@@ -224,6 +224,29 @@ export default function ControllersPanel() {
                         <Trash2 className="w-4 h-4" />
                       </button>
                     </div>
+                  </div>
+
+                  {/* Per-ESP32 WebSocket Health */}
+                  <div
+                    className={`flex items-center gap-2.5 px-3 py-2 rounded-xl border text-xs mb-3 transition-colors ${
+                      isOnline
+                        ? 'bg-emerald-500/5 border-emerald-500/20 text-emerald-400'
+                        : 'bg-red-500/5 border-red-500/20 text-red-400'
+                    }`}
+                  >
+                    <div
+                      className={`w-2 h-2 rounded-full flex-shrink-0 ${
+                        isOnline ? 'bg-emerald-400 animate-pulse' : 'bg-red-400'
+                      }`}
+                    />
+                    <span className="font-medium">
+                      {isOnline ? 'Connected & Healthy' : 'Offline / Not Responding'}
+                    </span>
+                    {!isOnline && (
+                      <span className="text-[11px] text-red-400/90 ml-auto flex items-center gap-1 font-medium">
+                        <Lock className="w-3 h-3" /> Connect device to operate
+                      </span>
+                    )}
                   </div>
 
                   {/* Connected Hardware Components & Relays */}

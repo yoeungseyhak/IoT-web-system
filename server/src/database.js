@@ -97,6 +97,15 @@ function initDatabase() {
         CREATE INDEX IF NOT EXISTS idx_slots_controller_id ON parking_slots(controller_id);
         CREATE INDEX IF NOT EXISTS idx_reports_user_id ON reports(user_id);
         CREATE INDEX IF NOT EXISTS idx_reports_created_at ON reports(created_at DESC);
+
+        -- Cascade-remove registered devices & automations when a controller is deleted from the database
+        CREATE TRIGGER IF NOT EXISTS trg_controllers_after_delete
+        AFTER DELETE ON controllers
+        FOR EACH ROW
+        BEGIN
+            DELETE FROM automations WHERE device_id IN (SELECT id FROM devices WHERE controller_id = OLD.id);
+            DELETE FROM devices WHERE controller_id = OLD.id;
+        END;
     `);
 
     // Migration for existing database: add pin column if missing
@@ -207,9 +216,6 @@ function initDatabase() {
         // Clean up legacy Zone tags from controllers
         db.prepare("UPDATE controllers SET name = 'ESP32 Controller 1 (Primary)' WHERE id = 'esp32-1' AND name LIKE '%Zone%'").run();
         db.prepare("UPDATE controllers SET name = 'ESP32 Controller 2 (Secondary)' WHERE id = 'esp32-2' AND name LIKE '%Zone%'").run();
-
-        // Associate default devices with esp32-1 if not assigned
-        db.prepare("UPDATE devices SET controller_id = 'esp32-1' WHERE controller_id IS NULL OR controller_id = ''").run();
     } catch (e) {
         console.error('Error seeding controllers:', e);
     }
@@ -263,42 +269,12 @@ function initDatabase() {
         insertUser.run('yoeungseyhak', bcrypt.hashSync('Admin@12345', 10), 'superadmin');
     }
 
-    // Seed default devices if missing
+    // Devices start empty and are populated when an ESP32 controller registers via WebSocket
     try {
-        const defaultDevices = [
-            { id: 'light-1', name: 'Light 1', type: 'light', pin: 4, state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'light-2', name: 'Light 2', type: 'light', pin: 5, state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'light-3', name: 'Light 3', type: 'light', pin: 18, state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'party-light', name: 'Party Light', type: 'party-light', pin: 2, state: '{"on":false,"brightness":100,"color":"#ff00ff","mode":"static"}', controller: 'esp32-1' },
-            { id: 'boom-gate', name: 'Boom Gate', type: 'boom-gate', pin: 27, state: '{"status":"closed"}', controller: 'esp32-1' },
-            { id: 'relay-14', name: 'Aux Relay 14', type: 'light', pin: 14, state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'relay-ldr', name: 'LDR Night Relay', type: 'light', pin: 23, state: '{"on":false}', controller: 'esp32-1' },
-            { id: 'relay-sound', name: 'Sound Sensor Relay', type: 'light', pin: 15, state: '{"on":false}', controller: 'esp32-1' }
-        ];
-
-        const insertDevStmt = db.prepare('INSERT OR IGNORE INTO devices (id, name, type, pin, state, controller_id) VALUES (?, ?, ?, ?, ?, ?)');
-        const updatePinStmt = db.prepare('UPDATE devices SET pin = ?, controller_id = ? WHERE id = ?');
-
-        defaultDevices.forEach(d => {
-            const exists = db.prepare('SELECT id, pin, controller_id FROM devices WHERE id = ?').get(d.id);
-            if (!exists) {
-                insertDevStmt.run(d.id, d.name, d.type, d.pin, d.state, d.controller);
-            } else {
-                if (!exists.controller_id || exists.pin === null || exists.pin === undefined || exists.pin === '') {
-                    updatePinStmt.run(d.pin, d.controller, d.id);
-                }
-            }
-        });
-
-        // Clean up legacy Zone tags from devices
-        db.prepare("UPDATE devices SET name = 'Light 1' WHERE id = 'light-1' AND name LIKE '%Zone%'").run();
-        db.prepare("UPDATE devices SET name = 'Light 2' WHERE id = 'light-2' AND name LIKE '%Zone%'").run();
-        db.prepare("UPDATE devices SET name = 'Light 3' WHERE id = 'light-3' AND name LIKE '%Zone%'").run();
-
         // Associate unassigned default parking slots with esp32-1
         db.prepare("UPDATE parking_slots SET controller_id = 'esp32-1' WHERE controller_id IS NULL OR controller_id = ''").run();
     } catch (e) {
-        console.error('Error seeding default devices:', e);
+        console.error('Error updating default parking slots:', e);
     }
 
     // Seed system_settings if empty

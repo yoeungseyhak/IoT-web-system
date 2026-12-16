@@ -122,43 +122,54 @@ export default function DeviceCard({ device, onUpdate, isParkingFull }) {
 }
 
 function DeviceCardBadges({
-  isDisabled,
-  isOffline,
-  isReadOnly,
   isAdmin,
   onEdit,
   extra,
 }) {
   return (
     <>
-      {isDisabled && (
-        <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400 bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-700/40 px-1.5 py-0.5 rounded flex items-center gap-1 flex-shrink-0">
-          <Ban className="w-2.5 h-2.5" /> Disabled
-        </span>
-      )}
-      {isOffline && (
-        <span className="text-[10px] font-medium text-red-500 dark:text-red-400 bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/40 px-1.5 py-0.5 rounded flex items-center gap-1 flex-shrink-0">
-          <WifiOff className="w-2.5 h-2.5" /> Offline
-        </span>
-      )}
       {extra}
-      {!isOffline && !isDisabled && isReadOnly && (
-        <Lock
-          className="w-3.5 h-3.5 text-orange-400 flex-shrink-0"
-          title="Read-Only Mode"
-        />
-      )}
       {isAdmin && (
         <button
           type="button"
           onClick={onEdit}
-          className="p-1 text-slate-400 hover:text-cyan-500 dark:hover:text-cyan-400 hover:bg-slate-100 dark:hover:bg-slate-700/50 rounded-md transition-colors flex-shrink-0"
+          className="relative z-30 p-1 text-slate-400 hover:text-cyan-500 dark:hover:text-cyan-400 hover:bg-slate-100 dark:hover:bg-slate-700/50 rounded-md transition-colors flex-shrink-0"
           title="Configure component settings"
         >
           <Edit3 className="w-3.5 h-3.5" />
         </button>
       )}
     </>
+  );
+}
+
+function DeviceStatusOverlay({ isDisabled, isReadOnly, isOffline }) {
+  const isLocked = isDisabled || isReadOnly;
+  if (!isLocked && !isOffline) return null;
+
+  const Icon = isLocked ? Lock : WifiOff;
+  const label = isDisabled
+    ? "Disabled"
+    : isReadOnly
+      ? "Locked (Read-Only)"
+      : "ESP32 Offline";
+
+  return (
+    <div
+      className="absolute inset-0 z-20 rounded-2xl bg-slate-950/25 flex items-center justify-center pointer-events-none"
+      aria-label={label}
+      title={label}
+    >
+      <div
+        className={`w-12 h-12 rounded-2xl border shadow-lg flex items-center justify-center ${
+          isLocked
+            ? "bg-amber-500/20 border-amber-400/40 text-amber-300"
+            : "bg-red-500/20 border-red-400/40 text-red-300"
+        }`}
+      >
+        <Icon className="w-6 h-6" />
+      </div>
+    </div>
   );
 }
 
@@ -197,6 +208,11 @@ function LightCard({
             : "border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600"
       }`}
     >
+      <DeviceStatusOverlay
+        isDisabled={isDisabled}
+        isReadOnly={isReadOnly}
+        isOffline={isOffline}
+      />
       {isOn && !isDisabled && (
         <div className="absolute inset-0 rounded-2xl bg-amber-500/5 pointer-events-none" />
       )}
@@ -421,12 +437,17 @@ function RollingDoorCard({
 
   return (
     <div
-      className={`bg-white dark:bg-slate-800 border rounded-2xl p-4 sm:p-5 transition-all duration-300 flex flex-col justify-between overflow-hidden shadow-sm h-full min-h-[300px] ${
+      className={`relative bg-white dark:bg-slate-800 border rounded-2xl p-4 sm:p-5 transition-all duration-300 flex flex-col justify-between overflow-hidden shadow-sm h-full min-h-[300px] ${
         isDisabled
           ? "border-amber-300 dark:border-amber-500/40"
           : "border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600"
       }`}
     >
+      <DeviceStatusOverlay
+        isDisabled={isDisabled}
+        isReadOnly={isReadOnly}
+        isOffline={isOffline}
+      />
       <div className="min-w-0">
         <div className="flex items-start gap-3 mb-4 min-w-0">
           <div className="w-11 h-11 sm:w-12 sm:h-12 rounded-xl bg-slate-100 dark:bg-slate-700/50 flex items-center justify-center text-slate-500 dark:text-slate-400 flex-shrink-0">
@@ -573,12 +594,17 @@ function BoomGateCard({
 
   return (
     <div
-      className={`bg-white dark:bg-slate-800 border rounded-2xl p-4 sm:p-5 transition-all duration-300 flex flex-col justify-between overflow-hidden shadow-sm h-full min-h-[300px] ${
+      className={`relative bg-white dark:bg-slate-800 border rounded-2xl p-4 sm:p-5 transition-all duration-300 flex flex-col justify-between overflow-hidden shadow-sm h-full min-h-[300px] ${
         isDisabled
           ? "border-amber-300 dark:border-amber-500/40"
           : "border-slate-200 dark:border-slate-700/80 hover:border-slate-300 dark:hover:border-slate-600"
       }`}
     >
+      <DeviceStatusOverlay
+        isDisabled={isDisabled}
+        isReadOnly={isReadOnly}
+        isOffline={isOffline}
+      />
       <div className="min-w-0">
         <div className="flex items-start gap-3 mb-4 min-w-0">
           <div
@@ -634,8 +660,8 @@ function BoomGateCard({
               {isDisabled
                 ? "Disabled • Controls Locked"
                 : isOpen
-                  ? "● Open (Raised)"
-                  : "● Closed (Lowered)"}
+                  ? "● Open"
+                  : "● Closed"}
             </p>
           </div>
         </div>
@@ -788,6 +814,11 @@ function PartyLightCard({
           : {}
       }
     >
+      <DeviceStatusOverlay
+        isDisabled={isDisabled}
+        isReadOnly={isReadOnly}
+        isOffline={isOffline}
+      />
       <div className="min-w-0">
         {/* Header */}
         <div className="flex items-start justify-between gap-3 mb-4 min-w-0">

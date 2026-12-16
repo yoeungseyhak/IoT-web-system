@@ -1,7 +1,8 @@
 const express = require('express');
 const { getDb } = require('../database');
 const { authenticateToken, requireAdmin } = require('../middleware/auth');
-const { getControllersStatusList, broadcastDeviceStatus } = require('../websocket');
+const { getControllersStatusList, broadcastDeviceStatus, broadcastToAll } = require('../websocket');
+const { cancelAutomation } = require('../automation');
 
 const router = express.Router();
 router.use(authenticateToken);
@@ -129,18 +130,38 @@ router.delete('/:id', requireAdmin, (req, res) => {
             return res.status(404).json({ message: 'Controller not found' });
         }
 
-        // Reset devices and parking slots bound to this controller to '' (Broadcast / Any)
-        db.prepare("UPDATE devices SET controller_id = '' WHERE controller_id = ?").run(id);
+        // Find devices registered to this controller so we can clean up in-memory state & notify clients
+        const boundDevices = db.prepare('SELECT id FROM devices WHERE controller_id = ?').all(id);
+        for (const dev of boundDevices) {
+            try {
+                cancelAutomation(dev.id, 'system');
+            } catch (e) {}
+        }
+
+        // Remove bound devices & automations, detach parking slots, and delete controller
+        db.prepare('DELETE FROM automations WHERE device_id IN (SELECT id FROM devices WHERE controller_id = ?)').run(id);
+        db.prepare('DELETE FROM devices WHERE controller_id = ?').run(id);
         db.prepare("UPDATE parking_slots SET controller_id = '' WHERE controller_id = ?").run(id);
 
         db.prepare('DELETE FROM controllers WHERE id = ?').run(id);
 
         db.prepare('INSERT INTO logs (user_id, username, action, details) VALUES (?, ?, ?, ?)')
-          .run(req.user.id, req.user.username, 'delete-controller', `Deleted ESP32 controller "${existing.name}" (${id})`);
+          .run(req.user.id, req.user.username, 'delete-controller', `Deleted ESP32 controller "${existing.name}" (${id}) and ${boundDevices.length} registered device(s)`);
 
+        for (const dev of boundDevices) {
+            broadcastToAll({
+                type: 'devices-changed',
+                action: 'delete',
+                deviceId: dev.id,
+                timestamp: Date.now()
+            });
+        }
         broadcastDeviceStatus();
 
-        res.json({ message: `Controller "${existing.name}" removed successfully. Bound devices reassigned to broadcast.` });
+        res.json({
+            message: `Controller "${existing.name}" and its ${boundDevices.length} registered device(s) removed successfully.`,
+            removedDevices: boundDevices.length
+        });
     } catch (err) {
         console.error('Delete controller error:', err);
         res.status(500).json({ message: 'Internal server error' });

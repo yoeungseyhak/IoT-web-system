@@ -17,7 +17,6 @@ import {
   Clock,
   Loader2,
   Plus,
-  Lock,
   WifiOff,
   Car,
 } from "lucide-react";
@@ -25,15 +24,7 @@ import toast from "react-hot-toast";
 
 export default function DashboardPage() {
   const { user } = useContext(AuthContext);
-  const {
-    deviceOnline,
-    esp32Online,
-    controllers = [],
-    onlineControllersCount = 0,
-    totalControllersCount = 0,
-  } = useContext(WebSocketContext);
-  const isDeviceOnline =
-    onlineControllersCount > 0 || (deviceOnline ?? esp32Online);
+  const { controllers = [] } = useContext(WebSocketContext);
   const [devices, setDevices] = useState([]);
   const [loading, setLoading] = useState(true);
   const [activeTab, setActiveTab] = useState("controls");
@@ -538,32 +529,6 @@ export default function DashboardPage() {
           <>
             {activeTab === "controls" && (
               <div className="space-y-6">
-                {/* Device status banner */}
-                <div
-                  className={`flex items-center gap-3 px-4 py-3 rounded-xl border text-sm transition-colors ${
-                    isDeviceOnline
-                      ? "bg-emerald-50 border-emerald-200 text-emerald-800 dark:bg-green-500/5 dark:border-green-500/20 dark:text-green-400"
-                      : "bg-red-50 border-red-200 text-red-800 dark:bg-red-500/5 dark:border-red-500/20 dark:text-red-400"
-                  }`}
-                >
-                  <div
-                    className={`w-2.5 h-2.5 rounded-full ${isDeviceOnline ? "bg-emerald-500 dark:bg-green-400 animate-pulse" : "bg-red-500 dark:bg-red-400"}`}
-                  />
-                  <span className="font-medium">
-                    {totalControllersCount > 1
-                      ? `${onlineControllersCount}/${totalControllersCount} Devices Online`
-                      : isDeviceOnline
-                        ? "ESP32 Connected & Healthy"
-                        : "ESP32 Offline / Not Responding"}
-                  </span>
-                  {!isDeviceOnline && (
-                    <span className="text-xs text-red-600 dark:text-red-400/90 ml-auto flex items-center gap-1.5 font-medium">
-                      <Lock className="w-3.5 h-3.5" /> Controls Locked — Connect
-                      device to operate
-                    </span>
-                  )}
-                </div>
-
                 {/* Header with Add Component button */}
                 <div className="flex items-center justify-between">
                   <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
@@ -582,16 +547,28 @@ export default function DashboardPage() {
                 </div>
 
                 {/* Device grid */}
-                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0 items-stretch">
-                  {devices.map((device) => (
-                    <DeviceCard
-                      key={device.id}
-                      device={device}
-                      onUpdate={fetchDevices}
-                      isParkingFull={parkingStats.isFull}
-                    />
-                  ))}
-                </div>
+                {devices.length === 0 ? (
+                  <div className="bg-white dark:bg-slate-800/40 border border-slate-200 dark:border-slate-700/50 rounded-2xl p-10 text-center space-y-2">
+                    <Cpu className="w-10 h-10 text-slate-400 dark:text-slate-500 mx-auto" />
+                    <h3 className="text-base font-semibold text-slate-800 dark:text-slate-200">
+                      No Devices Registered
+                    </h3>
+                    <p className="text-xs text-slate-500 dark:text-slate-400 max-w-md mx-auto">
+                      Connect an ESP32 controller to register its hardware components automatically, or add a component manually.
+                    </p>
+                  </div>
+                ) : (
+                  <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4 min-w-0 items-stretch">
+                    {devices.map((device) => (
+                      <DeviceCard
+                        key={device.id}
+                        device={device}
+                        onUpdate={fetchDevices}
+                        isParkingFull={parkingStats.isFull}
+                      />
+                    ))}
+                  </div>
+                )}
               </div>
             )}
 
