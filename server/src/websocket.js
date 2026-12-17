@@ -955,6 +955,12 @@ function setupWebSocket(server) {
                     true,
                   );
                 } else {
+                  if (devPin !== null && existingDev.pin !== devPin) {
+                    db.prepare("UPDATE devices SET pin = ? WHERE id = ?").run(
+                      devPin,
+                      existingDev.id,
+                    );
+                  }
                   const replayed = replayPendingSyncForDevice(
                     ws,
                     db,
