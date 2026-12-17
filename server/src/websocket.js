@@ -1,7 +1,7 @@
 const { WebSocketServer } = require("ws");
 const jwt = require("jsonwebtoken");
 const { getDb } = require("./database");
-const { toNumericPin } = require("./utils/pinValidator");
+const { toNumericPin, parsePinTokens } = require("./utils/pinValidator");
 
 const webClients = new Set();
 // Multiple ESP32 controller connections: Map<controllerId, ControllerSession>
@@ -1241,31 +1241,51 @@ function setupWebSocket(server) {
             data.type === "parking-slot-report"
           ) {
             const db = getDb();
-            const rawSlotId = data.slotId || data.id;
+            const parsedPin = toNumericPin(data.pin);
+            const numericPin = Number.isNaN(parsedPin) ? null : parsedPin;
+            const rawSlotId = data.slotId || data.id || (numericPin !== null ? `pin-${numericPin}` : "");
+            if (!rawSlotId && numericPin === null) return;
+
             let targetSlotId =
               controllerId && controllerId !== "esp32-1"
                 ? `${controllerId}_${rawSlotId}`
                 : rawSlotId;
-            let existingSlot = db
-              .prepare(
-                "SELECT id, name, sensor_pin, sensor_type, occupied, controller_id FROM parking_slots WHERE id = ?",
-              )
-              .get(targetSlotId);
-            if (!existingSlot) {
+            let existingSlot = null;
+
+            if (numericPin !== null) {
+              const candidateSlots = db
+                .prepare(
+                  "SELECT id, name, sensor_pin, sensor_type, occupied, controller_id FROM parking_slots WHERE controller_id = ? OR controller_id = '' OR controller_id IS NULL OR controller_id = 'all' ORDER BY CASE WHEN controller_id = ? THEN 0 ELSE 1 END, id ASC",
+                )
+                .all(controllerId, controllerId);
+              existingSlot = candidateSlots.find((s) =>
+                parsePinTokens(s.sensor_pin || "").tokens.includes(numericPin),
+              );
+              if (existingSlot) targetSlotId = existingSlot.id;
+            }
+
+            if (!existingSlot && (data.slotId || data.id)) {
               existingSlot = db
                 .prepare(
                   "SELECT id, name, sensor_pin, sensor_type, occupied, controller_id FROM parking_slots WHERE id = ?",
                 )
-                .get(rawSlotId);
-              if (existingSlot) targetSlotId = existingSlot.id;
-            }
-            if (!existingSlot && controllerId) {
-              existingSlot = db
-                .prepare(
-                  "SELECT id, name, sensor_pin, sensor_type, occupied, controller_id FROM parking_slots WHERE (id = ? OR id = ?) AND controller_id = ?",
-                )
-                .get(rawSlotId, `${controllerId}_${rawSlotId}`, controllerId);
-              if (existingSlot) targetSlotId = existingSlot.id;
+                .get(targetSlotId);
+              if (!existingSlot) {
+                existingSlot = db
+                  .prepare(
+                    "SELECT id, name, sensor_pin, sensor_type, occupied, controller_id FROM parking_slots WHERE id = ?",
+                  )
+                  .get(rawSlotId);
+                if (existingSlot) targetSlotId = existingSlot.id;
+              }
+              if (!existingSlot && controllerId) {
+                existingSlot = db
+                  .prepare(
+                    "SELECT id, name, sensor_pin, sensor_type, occupied, controller_id FROM parking_slots WHERE (id = ? OR id = ?) AND controller_id = ?",
+                  )
+                  .get(rawSlotId, `${controllerId}_${rawSlotId}`, controllerId);
+                if (existingSlot) targetSlotId = existingSlot.id;
+              }
             }
 
             const occupiedVal = data.occupied ? 1 : 0;
