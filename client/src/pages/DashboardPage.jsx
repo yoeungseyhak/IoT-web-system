@@ -51,6 +51,7 @@ export default function DashboardPage() {
   const audioCtxRef = useRef(null);
   const lastNotifRef = useRef({});
   const deviceStatesRef = useRef({});
+  const deviceNamesRef = useRef({});
 
   // Fetch devices on mount
   const fetchDevices = useCallback(async () => {
@@ -59,6 +60,7 @@ export default function DashboardPage() {
       const devList = data.devices || [];
       devList.forEach((d) => {
         deviceStatesRef.current[d.id] = { ...(d.state || {}) };
+        deviceNamesRef.current[d.id] = d.name || d.id;
       });
       setDevices(devList);
     } catch (err) {
@@ -155,6 +157,7 @@ export default function DashboardPage() {
         const devList = data.devices || [];
         devList.forEach((d) => {
           deviceStatesRef.current[d.id] = { ...(d.state || {}) };
+          deviceNamesRef.current[d.id] = d.name || d.id;
         });
         setDevices(devList);
         if (data.emergency) setEmergencyState(data.emergency);
@@ -211,15 +214,7 @@ export default function DashboardPage() {
           data.triggeredBy &&
           data.triggeredBy !== user?.username
         ) {
-          const deviceNames = {
-            "light-1": "Light 1",
-            "light-2": "Light 2",
-            "light-3": "Light 3",
-            "rolling-door": "Rolling Door",
-            "boom-gate": "Boom Gate",
-            "party-light": "Party Light",
-          };
-          const devName = deviceNames[devId] || devId;
+          const devName = deviceNamesRef.current[devId] || devId;
 
           let stateDesc = "";
           if (incomingState.on !== undefined) {
@@ -281,17 +276,22 @@ export default function DashboardPage() {
 
       if (data.type === "devices-changed") {
         if (data.action === "create") {
+          deviceStatesRef.current[data.device.id] = { ...(data.device.state || {}) };
+          deviceNamesRef.current[data.device.id] = data.device.name || data.device.id;
           setDevices((prev) => [
             ...prev.filter((d) => d.id !== data.device.id),
             data.device,
           ]);
         } else if (data.action === "update") {
+          deviceNamesRef.current[data.device.id] = data.device.name || data.device.id;
           setDevices((prev) =>
             prev.map((d) =>
               d.id === data.device.id ? { ...d, ...data.device } : d,
             ),
           );
         } else if (data.action === "delete") {
+          delete deviceStatesRef.current[data.deviceId];
+          delete deviceNamesRef.current[data.deviceId];
           setDevices((prev) => prev.filter((d) => d.id !== data.deviceId));
         }
       }

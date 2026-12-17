@@ -72,7 +72,18 @@ function setDeviceStateInternal(deviceId, state, reason) {
     }
 
     const existingState = JSON.parse(device.state || '{}');
-    const newState = { ...existingState, ...state };
+    let normalizedState = { ...state };
+    if (
+      (device.type === 'boom-gate' || device.type === 'rolling-door') &&
+      normalizedState.on !== undefined &&
+      normalizedState.status === undefined
+    ) {
+      normalizedState.status = normalizedState.on ? 'opened' : 'closed';
+      if (device.type === 'boom-gate' && normalizedState.degree === undefined) {
+        normalizedState.degree = normalizedState.on ? 90 : 0;
+      }
+    }
+    const newState = { ...existingState, ...normalizedState };
     const isOnline = typeof isControllerOnlineForDevice === 'function' ? isControllerOnlineForDevice(deviceId) : true;
     const pendingSync = isOnline
       ? null

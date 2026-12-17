@@ -287,7 +287,7 @@ function replayPendingSyncForDevice(ws, db, deviceRow, controllerId) {
 }
 
 function broadcastDeviceUpdate(deviceId, state, triggeredBy) {
-  let pin = "";
+  let pin = null;
   let deviceType = "";
   let controllerId = "";
   try {
@@ -296,7 +296,7 @@ function broadcastDeviceUpdate(deviceId, state, triggeredBy) {
       .prepare("SELECT pin, type, controller_id FROM devices WHERE id = ?")
       .get(deviceId);
     if (dev) {
-      pin = dev.pin !== null && dev.pin !== undefined && dev.pin !== "" ? String(dev.pin) : "";
+      pin = dev.pin !== null && dev.pin !== undefined && dev.pin !== "" ? Number(dev.pin) : null;
       deviceType = dev.type || "";
       controllerId = dev.controller_id || "";
     }
@@ -494,9 +494,9 @@ function setupWebSocket(server) {
           ws.send(
             JSON.stringify({
               type: "device-update",
-              deviceId: d.id,
+              deviceId: getBaseDeviceId(d.id, d.controller_id || controllerId),
               state: JSON.parse(d.state || "{}"),
-              pin: d.pin || "",
+              pin: d.pin !== null && d.pin !== undefined && d.pin !== "" ? Number(d.pin) : null,
               deviceType: d.type || "",
               controllerId: d.controller_id || controllerId,
               triggeredBy: "system-init",
@@ -865,6 +865,214 @@ function setupWebSocket(server) {
             } catch (tsErr) {}
           } else if (data.type === "heartbeat") {
             controllerObj.lastSeen = Date.now();
+          } else if (data.type === "device-init" && Array.isArray(data.devices)) {
+            const db = getDb();
+            const isPrimary = controllerId === "esp32-1";
+            const controllableCounters = { light: 0, "party-light": 0, "boom-gate": 0 };
+
+            data.devices.forEach((comp) => {
+              if (!comp) return;
+              const rawType = String(comp.type || "").toLowerCase();
+              const label = String(comp.label || "").trim();
+              const parsedPin = toNumericPin(comp.pin);
+              const devPin = Number.isNaN(parsedPin) ? null : parsedPin;
+
+              // Only auto-provision controllable output devices for the web dashboard
+              let webType = null;
+              if (rawType === "servo") {
+                webType = "boom-gate";
+              } else if (rawType === "light") {
+                webType = label.toLowerCase().includes("party") ? "party-light" : "light";
+              } else {
+                return;
+              }
+
+              controllableCounters[webType] = (controllableCounters[webType] || 0) + 1;
+              const baseId =
+                webType === "boom-gate"
+                  ? "boom-gate"
+                  : webType === "party-light"
+                    ? "party-light"
+                    : `light-${controllableCounters.light}`;
+              const targetDevId = isPrimary ? baseId : `${controllerId}_${baseId}`;
+              const devName = isPrimary
+                ? label || baseId
+                : `${label || baseId} (${controllerId})`;
+
+              const incomingState =
+                webType === "boom-gate"
+                  ? {
+                      status: comp.degree > 0 || comp.on ? "opened" : "closed",
+                      degree: typeof comp.degree === "number" ? comp.degree : comp.on ? 90 : 0,
+                      on: Boolean(comp.on || comp.degree > 0),
+                    }
+                  : { on: Boolean(comp.on) };
+
+              try {
+                let existingDev = null;
+                if (devPin !== null) {
+                  existingDev = db
+                    .prepare(
+                      "SELECT id, name, type, pin, state, controller_id, disabled, pending_sync FROM devices WHERE pin = ? AND controller_id = ?",
+                    )
+                    .get(devPin, controllerId);
+                }
+                if (!existingDev) {
+                  existingDev = db
+                    .prepare(
+                      "SELECT id, name, type, pin, state, controller_id, disabled, pending_sync FROM devices WHERE id = ?",
+                    )
+                    .get(targetDevId);
+                }
+
+                if (!existingDev) {
+                  db.prepare(
+                    "INSERT INTO devices (id, name, type, pin, state, controller_id) VALUES (?, ?, ?, ?, ?, ?)",
+                  ).run(
+                    targetDevId,
+                    devName,
+                    webType,
+                    devPin,
+                    JSON.stringify(incomingState),
+                    controllerId,
+                  );
+
+                  broadcastToAll(
+                    {
+                      type: "devices-changed",
+                      action: "create",
+                      device: {
+                        id: targetDevId,
+                        name: devName,
+                        type: webType,
+                        pin: devPin,
+                        state: incomingState,
+                        controller_id: controllerId,
+                        controller_name: controllerObj ? controllerObj.name : controllerId,
+                        automation: null,
+                      },
+                    },
+                    true,
+                  );
+                } else {
+                  const replayed = replayPendingSyncForDevice(
+                    ws,
+                    db,
+                    { ...existingDev, controller_id: existingDev.controller_id || controllerId },
+                    controllerId,
+                  );
+                  const replayLockUntil = recentAutomationReplayMap.get(existingDev.id) || 0;
+                  if (!replayed && Date.now() > replayLockUntil) {
+                    const currState = JSON.parse(existingDev.state || "{}");
+                    const isDiff = Object.keys(incomingState).some(
+                      (k) => currState[k] !== incomingState[k],
+                    );
+                    if (isDiff) {
+                      const merged = { ...currState, ...incomingState };
+                      db.prepare(
+                        "UPDATE devices SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                      ).run(JSON.stringify(merged), existingDev.id);
+                      broadcastToAll(
+                        {
+                          type: "device-update",
+                          deviceId: existingDev.id,
+                          state: merged,
+                          controllerId: existingDev.controller_id || controllerId,
+                          triggeredBy: "esp32",
+                          timestamp: Date.now(),
+                        },
+                        true,
+                      );
+                    }
+                  }
+                }
+              } catch (initErr) {
+                console.error(`[WS] Error syncing device-init for ${targetDevId}:`, initErr);
+              }
+            });
+
+            try {
+              ws.send(
+                JSON.stringify({
+                  type: "time-sync",
+                  epoch: Math.floor(Date.now() / 1000),
+                  tzOffset: resolveControllerTzOffset(db, controllerId),
+                }),
+              );
+            } catch (tsErr) {}
+          } else if (data.type === "device-update") {
+            const db = getDb();
+            const parsedPin = toNumericPin(data.pin);
+            const numericPin = Number.isNaN(parsedPin) ? null : parsedPin;
+            let existing = null;
+
+            if (numericPin !== null) {
+              existing = db
+                .prepare(
+                  "SELECT id, name, type, pin, state, controller_id FROM devices WHERE pin = ? AND (controller_id = ? OR controller_id = '' OR controller_id IS NULL OR controller_id = 'all') ORDER BY CASE WHEN controller_id = ? THEN 0 ELSE 1 END LIMIT 1",
+                )
+                .get(numericPin, controllerId, controllerId);
+            }
+            if (!existing && data.deviceId) {
+              const targetId =
+                controllerId && controllerId !== "esp32-1"
+                  ? `${controllerId}_${data.deviceId}`
+                  : data.deviceId;
+              existing =
+                db.prepare("SELECT id, name, type, pin, state, controller_id FROM devices WHERE id = ?").get(targetId) ||
+                db.prepare("SELECT id, name, type, pin, state, controller_id FROM devices WHERE id = ?").get(data.deviceId);
+            }
+
+            if (existing && data.state && typeof data.state === "object") {
+              const currState = JSON.parse(existing.state || "{}");
+              const nextPatch = { ...data.state };
+              if (
+                (existing.type === "boom-gate" || existing.type === "rolling-door") &&
+                nextPatch.status === undefined &&
+                (nextPatch.degree !== undefined || nextPatch.on !== undefined)
+              ) {
+                const isOpen =
+                  typeof nextPatch.degree === "number"
+                    ? nextPatch.degree > 0
+                    : Boolean(nextPatch.on);
+                nextPatch.status = isOpen ? "opened" : "closed";
+              }
+              const merged = { ...currState, ...nextPatch };
+              const isDiff = Object.keys(nextPatch).some((k) => currState[k] !== merged[k]);
+              if (isDiff) {
+                db.prepare(
+                  "UPDATE devices SET state = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?",
+                ).run(JSON.stringify(merged), existing.id);
+
+                try {
+                  const stateDesc = Object.entries(nextPatch)
+                    .map(([k, v]) => `${k}: ${v}`)
+                    .join(", ");
+                  db.prepare(
+                    "INSERT INTO logs (user_id, username, action, device_id, device_name, details) VALUES (?, ?, ?, ?, ?, ?)",
+                  ).run(
+                    null,
+                    `ESP32 (${controllerId})`,
+                    "device-update",
+                    existing.id,
+                    existing.name,
+                    `Hardware state changed (${stateDesc})`,
+                  );
+                } catch (logErr) {}
+
+                broadcastToAll(
+                  {
+                    type: "device-update",
+                    deviceId: existing.id,
+                    state: merged,
+                    controllerId: existing.controller_id || controllerId,
+                    triggeredBy: "esp32",
+                    timestamp: Date.now(),
+                  },
+                  true,
+                );
+              }
+            }
           } else if (data.type === "state-report") {
             let normalizedId = data.deviceId;
             if (normalizedId === "light1") normalizedId = "light-1";
@@ -1169,8 +1377,11 @@ function setupWebSocket(server) {
 
       ws.on("close", () => {
         console.log(`[WS] ESP32 Controller "${controllerId}" disconnected.`);
-        controllerClients.delete(controllerId);
-        broadcastDeviceStatus();
+        if (controllerClients.get(controllerId) === controllerObj) {
+          controllerClients.delete(controllerId);
+          turnOffDevicesForController(controllerId);
+          broadcastDeviceStatus();
+        }
       });
 
       ws.on("error", (err) => {
