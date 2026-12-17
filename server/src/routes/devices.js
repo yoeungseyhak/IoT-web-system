@@ -137,9 +137,39 @@ router.put('/:id', checkCanControl, requireDeviceEnabled, requireDeviceOnline, (
       }
     }
 
+    // Normalize boom-gate / rolling-door partial state updates so stale degree/on
+    // from existingState never contradicts a new status command (and vice versa).
+    const normalizedState = { ...state };
+    if (device.type === 'boom-gate' || device.type === 'rolling-door') {
+      if (normalizedState.status !== undefined) {
+        const isOpen =
+          normalizedState.status === 'open' ||
+          normalizedState.status === 'opened' ||
+          normalizedState.status === 'opening';
+        if (device.type === 'boom-gate' && normalizedState.degree === undefined) {
+          normalizedState.degree = isOpen ? (existingState.degree > 0 ? existingState.degree : 90) : 0;
+        }
+        if (normalizedState.on === undefined) {
+          normalizedState.on = isOpen;
+        }
+      } else if (normalizedState.degree !== undefined) {
+        const isOpen = Number(normalizedState.degree) > 0;
+        normalizedState.status = isOpen ? 'opened' : 'closed';
+        if (normalizedState.on === undefined) {
+          normalizedState.on = isOpen;
+        }
+      } else if (normalizedState.on !== undefined) {
+        const isOpen = Boolean(normalizedState.on);
+        normalizedState.status = isOpen ? 'opened' : 'closed';
+        if (device.type === 'boom-gate') {
+          normalizedState.degree = isOpen ? (existingState.degree > 0 ? existingState.degree : 90) : 0;
+        }
+      }
+    }
+
     // Check if the requested state actually changes anything
-    const stateKeys = Object.keys(state);
-    const hasChanged = stateKeys.length === 0 || stateKeys.some(k => existingState[k] !== state[k]);
+    const stateKeys = Object.keys(normalizedState);
+    const hasChanged = stateKeys.length === 0 || stateKeys.some(k => existingState[k] !== normalizedState[k]);
     if (!hasChanged) {
       return res.json({
         ...device,
@@ -150,7 +180,7 @@ router.put('/:id', checkCanControl, requireDeviceEnabled, requireDeviceOnline, (
     }
 
     // Merge existing state with new state (partial update)
-    const newState = { ...existingState, ...state };
+    const newState = { ...existingState, ...normalizedState };
 
     DeviceModel.updateState(db, id, newState, { clearPendingSync: true });
 
