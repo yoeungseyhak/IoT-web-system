@@ -45,21 +45,10 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
 
   const handleSave = async (e) => {
     e.preventDefault();
-    if (!name.trim()) {
-      toast.error('Component name cannot be empty');
-      return;
-    }
-    if (pinError) {
-      toast.error(pinError);
-      return;
-    }
 
     setLoading(true);
     try {
       const updated = await updateDeviceDetails(device.id, {
-        name: name.trim(),
-        pin: pin.trim(),
-        controller_id: controllerId,
         disabled
       });
       toast.success(`Updated "${updated.name}"`);
@@ -100,7 +89,7 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
             </div>
             <div>
               <h3 className="text-lg font-semibold text-slate-100">Configure Component</h3>
-              <p className="text-xs text-slate-400">Edit name or hardware pin</p>
+              <p className="text-xs text-slate-400">Toggle Disable Component</p>
             </div>
           </div>
           <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-slate-700 transition-colors">
@@ -119,10 +108,9 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
               <input
                 type="text"
                 value={name}
-                onChange={e => setName(e.target.value)}
+                disabled
                 placeholder="e.g. Living Room Light, Garage Gate"
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500 text-sm"
-                required
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-400 placeholder-slate-500 text-sm opacity-60 cursor-not-allowed"
               />
             </div>
 
@@ -134,8 +122,8 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
               </label>
               <select
                 value={controllerId}
-                onChange={e => setControllerId(e.target.value)}
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-100 text-sm focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500"
+                disabled
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-400 text-sm opacity-60 cursor-not-allowed"
               >
                 <option value="">All Controllers (Broadcast)</option>
                 {controllers.map(c => (
@@ -157,13 +145,9 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
               <input
                 type="text"
                 value={pin}
-                onChange={e => setPin(e.target.value)}
+                disabled
                 placeholder="e.g. 2 or 18, 19"
-                className={`w-full bg-slate-900 border rounded-xl px-4 py-2.5 text-slate-100 font-mono text-sm placeholder-slate-500 focus:outline-none focus:ring-2 ${
-                  pinError
-                    ? 'border-red-500/70 focus:ring-red-500/40 focus:border-red-500'
-                    : 'border-slate-700 focus:ring-cyan-500/50 focus:border-cyan-500'
-                }`}
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-400 font-mono text-sm placeholder-slate-500 opacity-60 cursor-not-allowed"
               />
               {pinError ? (
                 <div className="mt-2 flex items-start gap-2 rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">
@@ -227,8 +211,8 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
             <div className="pt-4 border-t border-slate-700/60 flex items-center justify-between gap-3">
               <button
                 type="button"
-                onClick={() => setShowDeleteConfirm(true)}
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-400 hover:bg-red-500/10 rounded-xl transition-colors"
+                disabled
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-400/50 rounded-xl opacity-50 cursor-not-allowed"
               >
                 <Trash2 className="w-4 h-4" />
                 Delete Component
@@ -244,7 +228,7 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
                 </button>
                 <button
                   type="submit"
-                  disabled={loading || Boolean(pinError)}
+                  disabled={loading}
                   className="flex items-center gap-1.5 px-5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-semibold transition-all shadow-lg shadow-cyan-500/20 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {loading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
