@@ -1,16 +1,10 @@
-import { useState, useContext, useEffect, useMemo } from 'react';
-import { Settings2, X, Trash2, Cpu, Edit3, Loader2, AlertTriangle, Server, Ban } from 'lucide-react';
+import { useState, useEffect } from 'react';
+import { Settings2, X, Trash2, Edit3, Loader2, AlertTriangle, Ban } from 'lucide-react';
 import { updateDeviceDetails, deleteDevice } from '../api';
-import { WebSocketContext } from '../App';
-import { validateAndFindPinConflict, useHardwareInventory } from '../utils/pinValidator';
 import toast from 'react-hot-toast';
 
 export default function EditComponentModal({ device, isOpen, onClose, onUpdated, onDeleted }) {
-  const { controllers = [] } = useContext(WebSocketContext) || {};
-  const { devices, slots } = useHardwareInventory(isOpen);
   const [name, setName] = useState(device.name || '');
-  const [pin, setPin] = useState(String(device.pin ?? '').replace(/GPIO\s*/gi, ''));
-  const [controllerId, setControllerId] = useState(device.controller_id || '');
   const [disabled, setDisabled] = useState(Boolean(device.disabled));
   const [loading, setLoading] = useState(false);
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
@@ -18,37 +12,24 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
   useEffect(() => {
     if (isOpen && device) {
       setName(device.name || '');
-      setPin(String(device.pin ?? '').replace(/GPIO\s*/gi, ''));
-      setControllerId(device.controller_id || '');
       setDisabled(Boolean(device.disabled));
       setShowDeleteConfirm(false);
     }
   }, [isOpen, device]);
 
-  const pinError = useMemo(
-    () =>
-      pin.trim()
-        ? validateAndFindPinConflict({
-            pin,
-            controllerId,
-            devices,
-            slots,
-            controllers,
-            excludeDeviceId: device?.id,
-            allowInputOnly: false
-          })
-        : null,
-    [pin, controllerId, devices, slots, controllers, device?.id]
-  );
-
   if (!isOpen) return null;
 
   const handleSave = async (e) => {
     e.preventDefault();
+    if (!name.trim()) {
+      toast.error('Component name cannot be empty');
+      return;
+    }
 
     setLoading(true);
     try {
       const updated = await updateDeviceDetails(device.id, {
+        name: name.trim(),
         disabled
       });
       toast.success(`Updated "${updated.name}"`);
@@ -89,7 +70,7 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
             </div>
             <div>
               <h3 className="text-lg font-semibold text-slate-100">Configure Component</h3>
-              <p className="text-xs text-slate-400">Toggle Disable Component</p>
+              <p className="text-xs text-slate-400">Edit name, disable, or delete component</p>
             </div>
           </div>
           <button onClick={onClose} className="p-1.5 text-slate-400 hover:text-slate-200 rounded-lg hover:bg-slate-700 transition-colors">
@@ -108,57 +89,11 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
               <input
                 type="text"
                 value={name}
-                disabled
+                onChange={e => setName(e.target.value)}
                 placeholder="e.g. Living Room Light, Garage Gate"
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-400 placeholder-slate-500 text-sm opacity-60 cursor-not-allowed"
+                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-100 placeholder-slate-500 focus:outline-none focus:ring-2 focus:ring-cyan-500/50 focus:border-cyan-500 text-sm"
+                required
               />
-            </div>
-
-            {/* Controller Selection */}
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
-                <Server className="w-3.5 h-3.5 text-cyan-400" />
-                Assigned ESP32 Controller
-              </label>
-              <select
-                value={controllerId}
-                disabled
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-400 text-sm opacity-60 cursor-not-allowed"
-              >
-                <option value="">All Controllers (Broadcast)</option>
-                {controllers.map(c => (
-                  <option key={c.id} value={c.id}>
-                    {c.name || c.id} ({c.online ? 'Online' : 'Offline'}{c.ip ? ` - ${c.ip}` : ''})
-                  </option>
-                ))}
-              </select>
-              <p className="text-[11px] text-slate-500 mt-1">
-                Select which ESP32 unit will receive control commands for this component.
-              </p>
-            </div>
-
-            <div>
-              <label className="block text-xs font-semibold text-slate-300 mb-1.5 flex items-center gap-1.5">
-                <Cpu className="w-3.5 h-3.5 text-cyan-400" />
-                Assigned ESP32 Pin
-              </label>
-              <input
-                type="text"
-                value={pin}
-                disabled
-                placeholder="e.g. 2 or 18, 19"
-                className="w-full bg-slate-900 border border-slate-700 rounded-xl px-4 py-2.5 text-slate-400 font-mono text-sm placeholder-slate-500 opacity-60 cursor-not-allowed"
-              />
-              {pinError ? (
-                <div className="mt-2 flex items-start gap-2 rounded-lg bg-red-500/10 border border-red-500/30 px-3 py-2 text-xs text-red-400">
-                  <AlertTriangle className="w-4 h-4 flex-shrink-0 mt-0.5" />
-                  <span>{pinError}</span>
-                </div>
-              ) : (
-                <p className="text-[11px] text-slate-500 mt-1">
-                  Specifies which physical pin on the ESP32 microcontroller controls this component.
-                </p>
-              )}
             </div>
 
             <div className={`rounded-xl p-3.5 border transition-colors ${
@@ -211,8 +146,8 @@ export default function EditComponentModal({ device, isOpen, onClose, onUpdated,
             <div className="pt-4 border-t border-slate-700/60 flex items-center justify-between gap-3">
               <button
                 type="button"
-                disabled
-                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-400/50 rounded-xl opacity-50 cursor-not-allowed"
+                onClick={() => setShowDeleteConfirm(true)}
+                className="flex items-center gap-1.5 px-3 py-2 text-xs font-medium text-red-400 hover:bg-red-500/10 rounded-xl transition-colors"
               >
                 <Trash2 className="w-4 h-4" />
                 Delete Component

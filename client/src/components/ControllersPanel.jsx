@@ -131,7 +131,7 @@ export default function ControllersPanel() {
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          {/* <div className="flex items-center gap-2">
             <button
               onClick={() => setShowAddModal(true)}
               className="flex items-center gap-2 px-4 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 active:scale-95 shadow-lg shadow-cyan-500/20"
@@ -139,7 +139,7 @@ export default function ControllersPanel() {
               <Plus className="w-4 h-4" />
               <span>Add ESP32 Controller</span>
             </button>
-          </div>
+          </div> */}
         </div>
 
         {/* Quick Connection Guide */}
@@ -344,13 +344,13 @@ export default function ControllersPanel() {
       )}
 
       {/* Add Controller Modal */}
-      {showAddModal && (
+      {/* {showAddModal && (
         <AddControllerModal
           isOpen={showAddModal}
           onClose={() => setShowAddModal(false)}
           onSubmit={handleCreateController}
         />
-      )}
+      )} */}
 
       {/* Edit Controller Modal */}
       {editingController && (

@@ -1,25 +1,26 @@
 import { useState, useEffect, useContext, useCallback, useRef } from "react";
 import { AuthContext, WebSocketContext } from "../App";
-import { getDevices, getEmergencyStatus, getParkingSlots } from "../api";
+import { getDevices, getEmergencyStatus, getParkingSlots, updateDevice } from "../api";
 import Navbar from "../components/Navbar";
 import DeviceCard from "../components/DeviceCard";
 import AdminPanel from "../components/AdminPanel";
 import ActivityLog from "../components/ActivityLog";
 import NotificationCenter from "../components/NotificationCenter";
 import ChangePasswordModal from "../components/ChangePasswordModal";
-import AddComponentModal from "../components/AddComponentModal";
+// import AddComponentModal from "../components/AddComponentModal";
 import ReportModal from "../components/ReportModal";
-import EmergencyBar from "../components/EmergencyBar";
+// import EmergencyBar from "../components/EmergencyBar";
 import ParkingFloor from "../components/ParkingFloor";
 import {
   LayoutGrid,
   Users,
   Clock,
   Loader2,
-  Plus,
+  // Plus,
   WifiOff,
   Car,
   Cpu,
+  Lightbulb,
 } from "lucide-react";
 import toast from "react-hot-toast";
 
@@ -33,8 +34,9 @@ export default function DashboardPage() {
   const [notifOpen, setNotifOpen] = useState(false);
   const [soundEnabled, setSoundEnabled] = useState(true);
   const [passwordModalOpen, setPasswordModalOpen] = useState(false);
-  const [addComponentOpen, setAddComponentOpen] = useState(false);
+  // const [addComponentOpen, setAddComponentOpen] = useState(false);
   const [reportOpen, setReportOpen] = useState(false);
+  const [batchLightsLoading, setBatchLightsLoading] = useState(false);
 
   // Priority 1: Emergency System State
   const [emergencyState, setEmergencyState] = useState({ mode: "normal" });
@@ -444,6 +446,33 @@ export default function DashboardPage() {
     return () => window.removeEventListener("ws-message", handler);
   }, [user, playNotifSound, sendBrowserNotif]);
 
+  const handleBatchLights = async (on) => {
+    const lightDevices = devices.filter((d) => d.type === "light" && !d.disabled);
+    if (lightDevices.length === 0) {
+      toast.error("No active light devices available");
+      return;
+    }
+    setBatchLightsLoading(true);
+    try {
+      const results = await Promise.allSettled(
+        lightDevices.map((d) => updateDevice(d.id, { on })),
+      );
+      const succeeded = results.filter((r) => r.status === "fulfilled").length;
+      const failed = results.length - succeeded;
+      await fetchDevices();
+      if (failed === 0) {
+        toast.success(`Turned ${on ? "ON" : "OFF"} all ${succeeded} lights`);
+      } else if (succeeded > 0) {
+        toast.success(`Turned ${on ? "ON" : "OFF"} ${succeeded} lights (${failed} failed)`);
+      } else {
+        const firstErr = results.find((r) => r.status === "rejected")?.reason?.message;
+        toast.error(firstErr || "Failed to update lights");
+      }
+    } finally {
+      setBatchLightsLoading(false);
+    }
+  };
+
   const isStaff =
     user?.role === "admin" ||
     user?.role === "superadmin" ||
@@ -491,10 +520,10 @@ export default function DashboardPage() {
       {/* Main content */}
       <main className="max-w-7xl mx-auto px-4 pt-20 pb-24 md:pb-8">
         {/* Priority 1: Emergency Protocols Bar & Alarm Overlay */}
-        <EmergencyBar
+        {/* <EmergencyBar
           emergencyState={emergencyState}
           onEmergencyChange={setEmergencyState}
-        />
+        /> */}
 
         {/* Tab navigation (desktop) */}
         <div className="hidden md:flex items-center gap-1 mb-6 bg-white dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700/50 rounded-xl p-1 w-fit shadow-sm">
@@ -530,21 +559,45 @@ export default function DashboardPage() {
           <>
             {activeTab === "controls" && (
               <div className="space-y-6">
-                {/* Header with Add Component button */}
-                <div className="flex items-center justify-between">
+                {/* Header with All Lights ON/OFF buttons */}
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <h3 className="text-sm font-semibold text-slate-700 dark:text-slate-300 uppercase tracking-wider">
                     Components ({devices.length})
                   </h3>
-                  {(user?.role === "admin" || user?.role === "superadmin") && (
-                    <button
-                      type="button"
-                      onClick={() => setAddComponentOpen(true)}
-                      className="flex items-center gap-1.5 px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-cyan-500/20 active:scale-95 transition-all"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Add Component
-                    </button>
-                  )}
+                  <div className="flex items-center gap-2">
+                    {devices.some((d) => d.type === "light") && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => handleBatchLights(true)}
+                          disabled={batchLightsLoading || (user?.role !== "superadmin" && user?.can_control === false)}
+                          className="flex items-center gap-1.5 px-3.5 py-2 bg-amber-500 hover:bg-amber-400 text-slate-950 rounded-xl text-xs font-semibold shadow-lg shadow-amber-500/20 active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Lightbulb className="w-3.5 h-3.5" />
+                          All Lights ON
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleBatchLights(false)}
+                          disabled={batchLightsLoading || (user?.role !== "superadmin" && user?.can_control === false)}
+                          className="flex items-center gap-1.5 px-3.5 py-2 bg-slate-700 hover:bg-slate-600 text-slate-100 rounded-xl text-xs font-semibold shadow-sm active:scale-95 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                          <Lightbulb className="w-3.5 h-3.5" />
+                          All Lights OFF
+                        </button>
+                      </>
+                    )}
+                    {/* {(user?.role === "admin" || user?.role === "superadmin") && (
+                      <button
+                        type="button"
+                        onClick={() => setAddComponentOpen(true)}
+                        className="flex items-center gap-1.5 px-3.5 py-2 bg-cyan-600 hover:bg-cyan-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-cyan-500/20 active:scale-95 transition-all"
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                        Add Component
+                      </button>
+                    )} */}
+                  </div>
                 </div>
 
                 {/* Device grid */}
@@ -653,10 +706,10 @@ export default function DashboardPage() {
       />
 
       {/* Add Component Modal */}
-      <AddComponentModal
+      {/* <AddComponentModal
         isOpen={addComponentOpen}
         onClose={() => setAddComponentOpen(false)}
-      />
+      /> */}
 
       {/* Report Modal */}
       <ReportModal isOpen={reportOpen} onClose={() => setReportOpen(false)} />

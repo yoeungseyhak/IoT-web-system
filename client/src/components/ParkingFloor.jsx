@@ -106,7 +106,7 @@ export default function ParkingFloor({
             </div>
           </div>
 
-          {(user?.role === "admin" || user?.role === "superadmin") && (
+          {/* {(user?.role === "admin" || user?.role === "superadmin") && (
             <button
               onClick={() => setAddModalOpen(true)}
               className="flex items-center gap-1.5 px-3.5 py-2.5 bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white rounded-xl text-xs font-semibold shadow-lg shadow-cyan-500/20 transition-all hover:scale-[1.02]"
@@ -114,7 +114,7 @@ export default function ParkingFloor({
               <Plus className="w-4 h-4" />
               Add Parking Slot
             </button>
-          )}
+          )} */}
         </div>
       </div>
 
@@ -220,11 +220,11 @@ export default function ParkingFloor({
       )}
 
       {/* Add Slot Modal */}
-      <AddSlotModal
+      {/* <AddSlotModal
         isOpen={addModalOpen}
         onClose={() => setAddModalOpen(false)}
         onSlotAdded={onSlotAdded}
-      />
+      /> */}
 
       {/* Edit Slot Modal */}
       {editingSlot && (
